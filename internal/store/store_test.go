@@ -90,11 +90,14 @@ func TestSessions(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now()
 	err = s.Write(ctx, func(tx *Tx) error {
-		id, err := tx.CreateAdmin("admin", "hash")
+		if err := tx.ReplaceAdmin(Admin{Name: "admin", PasswordHash: "hash", TOTPSecret: []byte("sealed")}); err != nil {
+			return err
+		}
+		a, err := tx.AdminByName("admin")
 		if err != nil {
 			return err
 		}
-		return tx.CreateSession(Session{TokenHash: "h", AdminID: id, CSRFToken: "c", ExpiresAt: now.Add(time.Hour)})
+		return tx.CreateSession(Session{TokenHash: "h", AdminID: a.ID, CSRFToken: "c", ExpiresAt: now.Add(time.Hour)})
 	})
 	if err != nil {
 		t.Fatal(err)

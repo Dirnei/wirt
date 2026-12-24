@@ -4,9 +4,11 @@
   <div class="brand">{{template "logo"}}<span>Wirt</span></div>
   <h1>Log in</h1>
   {{with .Error}}<p class="error" role="alert">{{.}}</p>{{end}}
+  {{if .NoAdmin}}<p class="notice"><span><strong>No admin is set up yet.</strong> Run <code>wirt setup-admin</code> on the server.</span></p>{{end}}
   <form method="post" action="/login" hx-boost="false">
     <label class="field"><span>Name</span><input name="name" value="{{.Name}}" autocomplete="username" required autofocus></label>
     <label class="field"><span>Password</span><input name="password" type="password" autocomplete="current-password" required></label>
+    <label class="field"><span>Code from your authenticator</span><input name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
     <button class="primary">Log in</button>
   </form>
 </section>

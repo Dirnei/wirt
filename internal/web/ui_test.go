@@ -206,7 +206,7 @@ func TestStatusText(t *testing.T) {
 func TestOverviewIsTheStartPage(t *testing.T) {
 	h := newHarness(t, "")
 	c := client(t)
-	resp := h.post(t, c, "/login", url.Values{"name": {"admin"}, "password": {password}})
+	resp := h.post(t, c, "/login", url.Values{"name": {"admin"}, "password": {password}, "code": {h.code()}})
 	body(t, resp)
 	if l := resp.Header.Get("Location"); l != "/devices" {
 		t.Errorf("login leads to %q", l)

@@ -32,10 +32,10 @@ import (
 var version = "dev"
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-func run(args []string, stdout, stderr io.Writer) int {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		usage(stderr)
 		return 2
@@ -43,6 +43,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "serve":
 		return serve(args[1:], stderr)
+	case "setup-admin":
+		return setupAdmin(args[1:], stdin, stdout, stderr)
 	case "check-profiles":
 		return checkProfiles(args[1:], stdout, stderr)
 	case "version", "--version":
@@ -61,12 +63,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 func usage(w io.Writer) {
 	fmt.Fprint(w, `Usage:
   wirt serve [--fake-wg]
+  wirt setup-admin [--name NAME]
   wirt check-profiles [--profiles FILE] [--data DIR]
   wirt version
 
 serve reads its settings from the environment: WIRT_LISTEN, WIRT_PROFILES, WIRT_DATA,
-WIRT_INTERFACE, WIRT_SECRET_KEY, WIRT_ADMIN_NAME, WIRT_ADMIN_PASSWORD, WIRT_API_TOKEN,
-WIRT_COOKIE_SECURE.
+WIRT_INTERFACE, WIRT_SECRET_KEY, WIRT_API_TOKEN, WIRT_COOKIE_SECURE.
+
+setup-admin sets the password and the authenticator for logging in, also when one of them was
+lost. Run it with the same WIRT_DATA and WIRT_SECRET_KEY as serve.
 `)
 }
 
@@ -169,13 +174,13 @@ func serveErr(log *slog.Logger, fake bool) error {
 	if err := svc.Reconcile(ctx); err != nil {
 		return err
 	}
-	a := auth.New(st)
-	created, err := a.Bootstrap(ctx, env("WIRT_ADMIN_NAME", "admin"), os.Getenv("WIRT_ADMIN_PASSWORD"))
+	a := auth.New(st, seal)
+	ready, err := a.HasAdmin(ctx)
 	if err != nil {
 		return err
 	}
-	if created {
-		log.Info("created the first admin", "name", env("WIRT_ADMIN_NAME", "admin"))
+	if !ready {
+		log.Warn("no admin is set up, so nobody can log in; run: wirt setup-admin")
 	}
 	if os.Getenv("WIRT_API_TOKEN") == "" {
 		log.Warn("WIRT_API_TOKEN is not set; the API answers 401 to everything")

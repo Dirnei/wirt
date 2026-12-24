@@ -33,7 +33,7 @@ func writeFile(t *testing.T, data []byte) string {
 func check(t *testing.T, profilesPath, data string) (int, string, string) {
 	t.Helper()
 	var out, errb bytes.Buffer
-	code := run([]string{"check-profiles", "--profiles", profilesPath, "--data", data}, &out, &errb)
+	code := run([]string{"check-profiles", "--profiles", profilesPath, "--data", data}, nil, &out, &errb)
 	return code, out.String(), errb.String()
 }
 
@@ -111,7 +111,7 @@ func TestCheckProfilesDevices(t *testing.T) {
 
 func TestUnknownCommand(t *testing.T) {
 	var out, errb bytes.Buffer
-	if run([]string{"nope"}, &out, &errb) != 2 {
+	if run([]string{"nope"}, nil, &out, &errb) != 2 {
 		t.Error("unknown command should exit 2")
 	}
 }

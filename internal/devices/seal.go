@@ -11,7 +11,8 @@ import (
 )
 
 // Sealer encrypts device private keys at rest with AES-256-GCM. The device id is the
-// additional data, so a sealed key copied onto another device's row does not open.
+// additional data, so a sealed key copied onto another device's row does not open. The admin's
+// authenticator secret has its own label for the same reason.
 type Sealer struct {
 	aead cipher.AEAD
 }
@@ -45,24 +46,39 @@ func ad(id int64) []byte {
 	return b
 }
 
-// Seal encrypts plaintext for device id. The result is nonce || ciphertext.
+var totpLabel = []byte("admin totp")
+
+// SealTOTP encrypts the admin's authenticator secret.
+func (s *Sealer) SealTOTP(secret []byte) ([]byte, error) { return s.sealWith(totpLabel, secret) }
+
+// OpenTOTP decrypts the admin's authenticator secret.
+func (s *Sealer) OpenTOTP(sealed []byte) ([]byte, error) { return s.openWith(totpLabel, sealed) }
+
+// Seal encrypts plaintext for device id.
 func (s *Sealer) Seal(id int64, plaintext []byte) ([]byte, error) {
+	return s.sealWith(ad(id), plaintext)
+}
+
+// Open decrypts a sealed key of device id.
+func (s *Sealer) Open(id int64, sealed []byte) ([]byte, error) { return s.openWith(ad(id), sealed) }
+
+// sealWith returns nonce || ciphertext.
+func (s *Sealer) sealWith(data, plaintext []byte) ([]byte, error) {
 	nonce := make([]byte, s.aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, err
 	}
-	return s.aead.Seal(nonce, nonce, plaintext, ad(id)), nil
+	return s.aead.Seal(nonce, nonce, plaintext, data), nil
 }
 
-// Open decrypts a sealed key of device id.
-func (s *Sealer) Open(id int64, sealed []byte) ([]byte, error) {
+func (s *Sealer) openWith(data, sealed []byte) ([]byte, error) {
 	n := s.aead.NonceSize()
 	if len(sealed) < n {
 		return nil, errors.New("sealed key too short")
 	}
-	out, err := s.aead.Open(nil, sealed[:n], sealed[n:], ad(id))
+	out, err := s.aead.Open(nil, sealed[:n], sealed[n:], data)
 	if err != nil {
-		return nil, errors.New("cannot open the device key: wrong WIRT_SECRET_KEY or damaged data")
+		return nil, errors.New("cannot open the key: wrong WIRT_SECRET_KEY or damaged data")
 	}
 	return out, nil
 }

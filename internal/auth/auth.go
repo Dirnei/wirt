@@ -1,5 +1,5 @@
-// Package auth handles the admins' logins: bcrypt passwords, sessions, and slowing down
-// password guessing. Users of devices do not log in.
+// Package auth handles the admins' logins: bcrypt passwords, authenticator codes,
+// sessions, and slowing down guessing. Users of devices do not log in.
 package auth
 
 import (
@@ -22,15 +22,25 @@ import (
 // SessionTTL is how long a session lasts without use.
 const SessionTTL = 12 * time.Hour
 
-// ErrBadLogin is the one answer for an unknown name and a wrong password.
-var ErrBadLogin = errors.New("wrong name or password")
+// ErrBadLogin is the one answer for a wrong name, password or code.
+var ErrBadLogin = errors.New("wrong name, password or code")
+
+// ErrBadCode means the code typed in during setup is wrong.
+var ErrBadCode = errors.New("wrong code: check that the clocks of this server and the authenticator are right")
 
 // ErrThrottled means the client failed too often and must wait.
 var ErrThrottled = errors.New("too many failed logins, try again later")
 
+// Sealer encrypts the authenticator secret at rest.
+type Sealer interface {
+	SealTOTP(secret []byte) ([]byte, error)
+	OpenTOTP(sealed []byte) ([]byte, error)
+}
+
 // Auth is the login service.
 type Auth struct {
 	st       *store.Store
+	seal     Sealer
 	throttle *Throttle
 	now      func() time.Time
 	// dummy is compared against when the name is unknown, so both cases take as long.
@@ -40,33 +50,60 @@ type Auth struct {
 }
 
 // New returns the login service.
-func New(st *store.Store) *Auth {
+func New(st *store.Store, seal Sealer) *Auth {
 	dummy, _ := bcrypt.GenerateFromPassword([]byte("not a password"), bcrypt.DefaultCost)
-	return &Auth{st: st, throttle: NewThrottle(5, time.Minute, 5*time.Minute), now: time.Now, dummy: dummy, checks: make(chan struct{}, 4)}
+	return &Auth{st: st, seal: seal, throttle: NewThrottle(5, time.Minute, 5*time.Minute), now: time.Now, dummy: dummy, checks: make(chan struct{}, 4)}
 }
 
-// Bootstrap creates the first admin when there is none. It needs a password then.
-func (a *Auth) Bootstrap(ctx context.Context, name, password string) (created bool, err error) {
-	err = a.st.Write(ctx, func(tx *store.Tx) error {
-		n, err := tx.CountAdmins()
-		if err != nil || n > 0 {
-			return err
-		}
-		if password == "" {
-			return errors.New("no admin exists yet: set WIRT_ADMIN_PASSWORD for the first start")
-		}
-		if len(password) < 12 {
-			return errors.New("WIRT_ADMIN_PASSWORD must have at least 12 characters")
-		}
-		hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-		if err != nil {
-			return err
-		}
-		_, err = tx.CreateAdmin(name, string(hash))
-		created = err == nil
+// SetClock replaces the clock, for tests that need several codes.
+func (a *Auth) SetClock(now func() time.Time) { a.now = now }
+
+// HasAdmin reports whether an admin was set up.
+func (a *Auth) HasAdmin(ctx context.Context) (bool, error) {
+	var n int
+	err := a.st.Read(ctx, func(tx *store.Tx) error {
+		var err error
+		n, err = tx.CountAdmins()
 		return err
 	})
-	return created, err
+	return n > 0, err
+}
+
+// CheckPassword refuses passwords that are too short, or too long for bcrypt.
+func CheckPassword(password string) error {
+	if len(password) < 12 {
+		return errors.New("the password must have at least 12 characters")
+	}
+	if len(password) > 72 {
+		return errors.New("the password must not be longer than 72 bytes")
+	}
+	return nil
+}
+
+// SetAdmin makes this the only admin and ends all sessions, if code is right for secret. The
+// code counts as used.
+func (a *Auth) SetAdmin(ctx context.Context, name, password string, secret []byte, code string) error {
+	if name == "" {
+		return errors.New("the admin needs a name")
+	}
+	if err := CheckPassword(password); err != nil {
+		return err
+	}
+	step, ok := matchCode(secret, code, a.now())
+	if !ok {
+		return ErrBadCode
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	sealed, err := a.seal.SealTOTP(secret)
+	if err != nil {
+		return err
+	}
+	return a.st.Write(ctx, func(tx *store.Tx) error {
+		return tx.ReplaceAdmin(store.Admin{Name: name, PasswordHash: string(hash), TOTPSecret: sealed, TOTPLastStep: step})
+	})
 }
 
 // Session is a logged-in admin.
@@ -77,9 +114,9 @@ type Session struct {
 	ExpiresAt time.Time
 }
 
-// Login checks the password and starts a session. client identifies the caller for the
+// Login checks the password and the authenticator code and starts a session. client identifies the caller for the
 // throttle (its address).
-func (a *Auth) Login(ctx context.Context, client, name, password string) (Session, error) {
+func (a *Auth) Login(ctx context.Context, client, name, password, code string) (Session, error) {
 	client = clientKey(client)
 	if !a.throttle.Try(client) {
 		return Session{}, ErrThrottled
@@ -106,16 +143,34 @@ func (a *Auth) Login(ctx context.Context, client, name, password string) (Sessio
 	if !ok {
 		return Session{}, ErrBadLogin
 	}
-	a.throttle.Reset(client)
+	secret, err := a.seal.OpenTOTP(admin.TOTPSecret)
+	if err != nil {
+		return Session{}, err
+	}
+	step, ok := matchCode(secret, code, a.now())
+	if !ok {
+		return Session{}, ErrBadLogin
+	}
 	token, csrf := randomToken(), randomToken()
 	s := Session{Token: token, Admin: admin.Name, CSRFToken: csrf, ExpiresAt: a.now().Add(SessionTTL)}
 	err = a.st.Write(ctx, func(tx *store.Tx) error {
+		// Fails when the code was used already, also by a login at the same moment.
+		if err := tx.UseTOTPStep(admin.ID, step); err != nil {
+			return err
+		}
 		if err := tx.DeleteExpiredSessions(a.now()); err != nil {
 			return err
 		}
 		return tx.CreateSession(store.Session{TokenHash: hashToken(token), AdminID: admin.ID, CSRFToken: csrf, ExpiresAt: s.ExpiresAt})
 	})
-	return s, err
+	if errors.Is(err, store.ErrNotFound) {
+		return Session{}, ErrBadLogin
+	}
+	if err != nil {
+		return Session{}, err
+	}
+	a.throttle.Reset(client)
+	return s, nil
 }
 
 // compare checks a password, waiting for its turn when many are checked at once.

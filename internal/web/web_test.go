@@ -14,7 +14,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/dirnei/wirt/internal/auth"
 	"github.com/dirnei/wirt/internal/devices"
@@ -32,6 +34,18 @@ type harness struct {
 	srv  *httptest.Server
 	svc  *devices.Service
 	fake *wg.Fake
+	// clock is how many seconds the login service is ahead, so every login gets a fresh code.
+	clock *atomic.Int64
+}
+
+var totpSecret = []byte("a secret of 20 bytes")
+
+func (h *harness) now() time.Time { return time.Now().Add(time.Duration(h.clock.Load()) * time.Second) }
+
+// code returns an authenticator code that was not used yet.
+func (h *harness) code() string {
+	h.clock.Add(60)
+	return auth.TOTPCode(totpSecret, h.now())
 }
 
 func newHarness(t *testing.T, token string) *harness {
@@ -60,17 +74,19 @@ func newHarnessFor(t *testing.T, token string, edit func([]byte) []byte) *harnes
 	fake := wg.NewFake("wg0")
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	svc := devices.New(st, wg.New(fake, "wg0"), cfg, seal, filepath.Join(dir, "peers.conf"), log)
-	a := auth.New(st)
-	if _, err := a.Bootstrap(context.Background(), "admin", password); err != nil {
+	a := auth.New(st, seal)
+	h := &harness{svc: svc, fake: fake, clock: new(atomic.Int64)}
+	a.SetClock(h.now)
+	if err := a.SetAdmin(context.Background(), "admin", password, totpSecret, h.code()); err != nil {
 		t.Fatal(err)
 	}
 	s, err := New(svc, a, Options{APIToken: token, Log: log})
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(s.Handler())
-	t.Cleanup(srv.Close)
-	return &harness{srv: srv, svc: svc, fake: fake}
+	h.srv = httptest.NewServer(s.Handler())
+	t.Cleanup(h.srv.Close)
+	return h
 }
 
 func client(t *testing.T) *http.Client {
@@ -91,7 +107,7 @@ var csrfRe = regexp.MustCompile(`name="csrf" value="([^"]+)"`)
 func (h *harness) login(t *testing.T) (*http.Client, string) {
 	t.Helper()
 	c := client(t)
-	resp, err := c.PostForm(h.srv.URL+"/login", url.Values{"name": {"admin"}, "password": {password}})
+	resp, err := c.PostForm(h.srv.URL+"/login", url.Values{"name": {"admin"}, "password": {password}, "code": {h.code()}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +181,7 @@ func TestThrottledLogin(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		body(t, h.post(t, c, "/login", url.Values{"name": {"admin"}, "password": {"nope"}}))
 	}
-	resp := h.post(t, c, "/login", url.Values{"name": {"admin"}, "password": {password}})
+	resp := h.post(t, c, "/login", url.Values{"name": {"admin"}, "password": {password}, "code": {h.code()}})
 	if resp.StatusCode != http.StatusTooManyRequests {
 		t.Errorf("sixth login: %d", resp.StatusCode)
 	}
@@ -356,7 +372,7 @@ func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 
 func TestLargeBodyIsNotRead(t *testing.T) {
 	h := newHarness(t, "")
-	form := url.Values{"pad": {strings.Repeat("x", 1<<20)}, "name": {"admin"}, "password": {password}}
+	form := url.Values{"pad": {strings.Repeat("x", 1<<20)}, "name": {"admin"}, "password": {password}, "code": {h.code()}}
 	resp := h.post(t, client(t), "/login", form)
 	resp.Body.Close()
 	if resp.StatusCode == http.StatusSeeOther {
@@ -379,5 +395,31 @@ func TestSecurityHeaders(t *testing.T) {
 	}
 	if got := resp.Header.Get("Cross-Origin-Resource-Policy"); got != "same-origin" {
 		t.Errorf("Cross-Origin-Resource-Policy: %q", got)
+	}
+}
+
+func TestLoginPageWithoutAdmin(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	seal, _ := devices.NewSealer("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
+	s, err := New(nil, auth.New(st, seal), Options{Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []*http.Request{
+		httptest.NewRequest("GET", "/login", nil),
+		httptest.NewRequest("POST", "/login?name=admin&password=&code=000000", nil),
+	} {
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, r)
+		if !strings.Contains(rec.Body.String(), "wirt setup-admin") || len(rec.Result().Cookies()) != 0 {
+			t.Errorf("%s: %d, does not say how to set up the admin", r.Method, rec.Code)
+		}
+	}
+	if page := newHarness(t, "").get(t, client(t), "", http.StatusSeeOther); strings.Contains(page, "setup-admin") {
+		t.Error("notice shown although there is an admin")
 	}
 }

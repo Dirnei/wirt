@@ -51,4 +51,4 @@
 
 ## Workflow follow-up
 
-- Deploying happens outside this repository; archive this change after that deploy is verified.
+- Deploying happens outside this repository; archive this change after that deploy is verified, with `--skip-specs`: its specs are already in the main specs, and `setup-admin-totp` changes them.

@@ -197,12 +197,21 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/devices", http.StatusSeeOther)
 		return
 	}
-	s.render(w, r, http.StatusOK, "login", map[string]any{})
+	s.renderLogin(w, r, http.StatusOK, "", "")
+}
+
+func (s *Server) renderLogin(w http.ResponseWriter, r *http.Request, status int, name, msg string) {
+	ready, err := s.auth.HasAdmin(r.Context())
+	if err != nil {
+		s.fail(w, r, err, nil)
+		return
+	}
+	s.render(w, r, status, "login", map[string]any{"Error": msg, "Name": name, "NoAdmin": !ready})
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	name := r.PostFormValue("name")
-	sess, err := s.auth.Login(r.Context(), clientAddr(r), name, r.PostFormValue("password"))
+	sess, err := s.auth.Login(r.Context(), clientAddr(r), name, r.PostFormValue("password"), r.PostFormValue("code"))
 	if err != nil {
 		status, msg := http.StatusUnauthorized, auth.ErrBadLogin.Error()
 		switch {
@@ -213,7 +222,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 			status, msg = http.StatusInternalServerError, "login is not possible right now"
 		}
 		s.log.Warn("failed login", "client", clientAddr(r))
-		s.render(w, r, status, "login", map[string]any{"Error": msg, "Name": name})
+		s.renderLogin(w, r, status, name, msg)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{

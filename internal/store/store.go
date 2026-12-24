@@ -188,6 +188,8 @@ type Admin struct {
 	ID           int64
 	Name         string
 	PasswordHash string
+	TOTPSecret   []byte // sealed
+	TOTPLastStep int64  // time step of the last accepted code
 }
 
 // CountAdmins returns the number of admins.
@@ -197,23 +199,34 @@ func (t *Tx) CountAdmins() (int, error) {
 	return n, err
 }
 
-// CreateAdmin adds an admin.
-func (t *Tx) CreateAdmin(name, hash string) (int64, error) {
-	res, err := t.tx.Exec(`INSERT INTO admins (name, password_hash, created_at) VALUES (?, ?, ?)`, name, hash, now())
-	if err != nil {
-		return 0, conflict(err)
+// ReplaceAdmin makes a the only admin and ends all sessions.
+func (t *Tx) ReplaceAdmin(a Admin) error {
+	if _, err := t.tx.Exec(`DELETE FROM sessions`); err != nil {
+		return err
 	}
-	return res.LastInsertId()
+	if _, err := t.tx.Exec(`DELETE FROM admins`); err != nil {
+		return err
+	}
+	_, err := t.tx.Exec(`INSERT INTO admins (name, password_hash, totp_secret, totp_last_step, created_at) VALUES (?, ?, ?, ?, ?)`,
+		a.Name, a.PasswordHash, a.TOTPSecret, a.TOTPLastStep, now())
+	return err
 }
 
 // AdminByName looks up an admin by name.
 func (t *Tx) AdminByName(name string) (Admin, error) {
 	var a Admin
-	err := t.tx.QueryRow(`SELECT id, name, password_hash FROM admins WHERE name = ?`, name).Scan(&a.ID, &a.Name, &a.PasswordHash)
+	err := t.tx.QueryRow(`SELECT id, name, password_hash, totp_secret, totp_last_step FROM admins WHERE name = ?`, name).
+		Scan(&a.ID, &a.Name, &a.PasswordHash, &a.TOTPSecret, &a.TOTPLastStep)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, ErrNotFound
 	}
 	return a, err
+}
+
+// UseTOTPStep records the step of an accepted code. It returns ErrNotFound when that step or a
+// later one was used already, or the admin was replaced.
+func (t *Tx) UseTOTPStep(adminID, step int64) error {
+	return affected(t.tx.Exec(`UPDATE admins SET totp_last_step = ? WHERE id = ? AND totp_last_step < ?`, step, adminID, step))
 }
 
 // Session is a logged-in browser.

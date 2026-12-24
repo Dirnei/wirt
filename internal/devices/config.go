@@ -47,6 +47,15 @@ func RenderConfig(in ConfigInput) string {
 	return b.String()
 }
 
+// TerminalQR returns text as a QR code to print in a terminal, black on white.
+func TerminalQR(text string) (string, error) {
+	q, err := qrcode.New(text, qrcode.Low)
+	if err != nil {
+		return "", err
+	}
+	return q.ToSmallString(true), nil
+}
+
 // ConfigFileName is the download name: wg-quick takes the interface name from the file name,
 // which must match [a-zA-Z0-9_=+.-]{1,15}.
 func ConfigFileName(device string) string {
