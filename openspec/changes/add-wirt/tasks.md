@@ -47,7 +47,7 @@
 
 ## 9. On a real interface
 
-- [ ] 9.1 On a Linux machine or VM with WireGuard (not the live server), create `wg-test` with two hand-made peers, run the image with `--network host --cap-drop ALL --cap-add NET_ADMIN`, add, move, renew and remove devices; verify with `wg show wg-test` after each step that the two hand-made peers are unchanged, and that `wg-quick down/up` with `PostUp = wg addconf` of the peer file restores Wirt's peers
+- [x] 9.1 On a Linux machine or VM with WireGuard (not the live server), create `wg-test` with two hand-made peers, run the image with `--network host --cap-drop ALL --cap-add NET_ADMIN`, add, move, renew and remove devices; verify with `wg show wg-test` after each step that the two hand-made peers are unchanged, and that `wg-quick down/up` with `PostUp = wg addconf` of the peer file restores Wirt's peers
 
 ## Workflow follow-up
 
