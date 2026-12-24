@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -91,5 +92,52 @@ func TestThrottle(t *testing.T) {
 	a.throttle.now = func() time.Time { return time.Now().Add(6 * time.Minute) }
 	if _, err := a.Login(ctx, "1.2.3.4", "admin", "first-password-123"); err != nil {
 		t.Errorf("after lockout: %v", err)
+	}
+}
+
+func TestThrottleCountsParallelAttempts(t *testing.T) {
+	a := newAuth(t)
+	a.Bootstrap(ctx, "admin", "first-password-123")
+	results := make(chan error, 40)
+	for i := 0; i < cap(results); i++ {
+		go func() {
+			_, err := a.Login(ctx, "1.2.3.4", "admin", "wrong")
+			results <- err
+		}()
+	}
+	tried := 0
+	for i := 0; i < cap(results); i++ {
+		if errors.Is(<-results, ErrBadLogin) {
+			tried++
+		}
+	}
+	if tried != 5 {
+		t.Errorf("%d passwords tried at once, want 5", tried)
+	}
+}
+
+func TestThrottleTreatsAnIPv6NetworkAsOneClient(t *testing.T) {
+	a := newAuth(t)
+	a.Bootstrap(ctx, "admin", "first-password-123")
+	for i := 1; i <= 5; i++ {
+		a.Login(ctx, fmt.Sprintf("2001:db8:1:2::%d", i), "admin", "wrong")
+	}
+	if _, err := a.Login(ctx, "2001:db8:1:2:ffff::9", "admin", "first-password-123"); !errors.Is(err, ErrThrottled) {
+		t.Errorf("another address of the network: want ErrThrottled, got %v", err)
+	}
+	if _, err := a.Login(ctx, "2001:db8:1:3::1", "admin", "first-password-123"); err != nil {
+		t.Errorf("another network throttled: %v", err)
+	}
+}
+
+func TestThrottleForgetsOldClients(t *testing.T) {
+	th := NewThrottle(5, time.Minute, 5*time.Minute)
+	for i := 0; i < maxClients+1; i++ {
+		th.Try(fmt.Sprint("old", i))
+	}
+	th.now = func() time.Time { return time.Now().Add(10 * time.Minute) }
+	th.Try("new")
+	if n := len(th.clients); n > 10 {
+		t.Errorf("%d clients kept", n)
 	}
 }

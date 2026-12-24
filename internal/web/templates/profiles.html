@@ -15,7 +15,7 @@
   <ul class="legend">
     {{range .Space.Profiles}}<li><span class="key device {{profileClass .Name}}" aria-hidden="true"></span>{{.Name}} device</li>
     <li><span class="key free {{profileClass .Name}}" aria-hidden="true"></span>{{.Name}}, free</li>{{end}}
-    <li><span class="key reserved" aria-hidden="true"></span>server and Ansible peers</li>
+    <li><span class="key reserved" aria-hidden="true"></span>server and reserved addresses</li>
     <li><span class="key unused" aria-hidden="true"></span>not assigned to devices</li>
   </ul>
 </section>

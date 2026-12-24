@@ -240,6 +240,7 @@ func (s *Service) AddDevice(ctx context.Context, userID int64, name, profile str
 	if err != nil {
 		return store.Device{}, err
 	}
+	ctx = context.WithoutCancel(ctx) // finish even when the browser hangs up
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	key, err := newKey()
@@ -289,9 +290,11 @@ func (s *Service) AddDevice(ctx context.Context, userID int64, name, profile str
 // MoveDevice puts a device into another profile with a new address. Its keys stay; its
 // config changes.
 func (s *Service) MoveDevice(ctx context.Context, id int64, profile string) error {
+	ctx = context.WithoutCancel(ctx) // finish even when the browser hangs up
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var old store.Device
+	touched := false
 	err := s.st.Write(ctx, func(tx *store.Tx) error {
 		d, err := tx.Device(id)
 		if err != nil {
@@ -316,9 +319,13 @@ func (s *Service) MoveDevice(ctx context.Context, id int64, profile string) erro
 		if err != nil {
 			return err
 		}
+		touched = true
 		return s.wg.UpsertPeer(key, addr)
 	})
 	if err != nil {
+		if touched {
+			s.restoreQuietly(old)
+		}
 		return err
 	}
 	s.log.Info("device moved", "device_id", id, "from", old.Profile, "to", profile)
@@ -328,18 +335,21 @@ func (s *Service) MoveDevice(ctx context.Context, id int64, profile string) erro
 
 // RenewKeys gives a device a new key pair; the old one stops working at once.
 func (s *Service) RenewKeys(ctx context.Context, id int64) error {
+	ctx = context.WithoutCancel(ctx) // finish even when the browser hangs up
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	key, err := newKey()
 	if err != nil {
 		return err
 	}
-	added := false
+	var old store.Device
+	touched := false
 	err = s.st.Write(ctx, func(tx *store.Tx) error {
 		d, err := tx.Device(id)
 		if err != nil {
 			return err
 		}
+		old = d
 		oldKey, err := wgtypes.ParseKey(d.PublicKey)
 		if err != nil {
 			return err
@@ -351,21 +361,22 @@ func (s *Service) RenewKeys(ctx context.Context, id int64) error {
 		if err := tx.SetDeviceKeys(id, key.PublicKey().String(), sealed, true); err != nil {
 			return err
 		}
+		touched = true
 		if err := s.wg.UpsertPeer(key.PublicKey(), d.Address); err != nil {
 			return err
 		}
-		added = true
 		return s.wg.RemovePeer(oldKey)
 	})
 	if err != nil {
-		if added {
+		if touched {
+			// The new key took over the address, so the old one needs it back.
 			s.removeQuietly(key.PublicKey())
+			s.restoreQuietly(old)
 		}
 		return err
 	}
 	s.log.Info("device keys renewed", "device_id", id)
-	s.writePeerFile(ctx)
-	return nil
+	return s.dropFromPeerFile(ctx, "the old keys")
 }
 
 // RenameDevice renames a device.
@@ -374,6 +385,7 @@ func (s *Service) RenameDevice(ctx context.Context, id int64, name string) error
 	if err != nil {
 		return err
 	}
+	ctx = context.WithoutCancel(ctx) // finish even when the browser hangs up
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	err = s.st.Write(ctx, func(tx *store.Tx) error { return tx.RenameDevice(id, name) })
@@ -389,6 +401,7 @@ func (s *Service) RenameDevice(ctx context.Context, id int64, name string) error
 // RemoveDevice takes the device's peer off the interface and deletes the device. It is
 // marked first, so an interrupted removal is finished at the next start.
 func (s *Service) RemoveDevice(ctx context.Context, id int64) error {
+	ctx = context.WithoutCancel(ctx) // finish even when the browser hangs up
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d, err := s.Device(ctx, id)
@@ -408,12 +421,13 @@ func (s *Service) RemoveDevice(ctx context.Context, id int64) error {
 		}
 		return err
 	}
+	// The file leaves out devices being removed, so it is right even if deleting the row fails.
+	fileErr := s.dropFromPeerFile(ctx, "the device")
 	if err := s.st.Write(ctx, func(tx *store.Tx) error { return tx.DeleteDevice(id) }); err != nil {
 		return err
 	}
 	s.log.Info("device removed", "device_id", id, "device", d.Name)
-	s.writePeerFile(ctx)
-	return nil
+	return fileErr
 }
 
 // Config returns a device's config and its download name, and records it as handed out.
@@ -522,6 +536,17 @@ func (s *Service) writePeerFile(ctx context.Context) {
 	}
 }
 
+// dropFromPeerFile writes the peer file after access was taken away. Unlike after other
+// changes, a failure is returned: what is still in the file gets access again when the
+// interface restarts.
+func (s *Service) dropFromPeerFile(ctx context.Context, what string) error {
+	if err := s.writePeerFileErr(ctx); err != nil {
+		s.log.Error("cannot write the peer file", "path", s.peerFile, "err", err)
+		return fmt.Errorf("%s no longer has access, but is still in the peer file and gets it back when the interface restarts: %w", what, err)
+	}
+	return nil
+}
+
 func (s *Service) writePeerFileErr(ctx context.Context) error {
 	ds, err := s.Devices(ctx)
 	if err != nil {
@@ -539,6 +564,17 @@ func (s *Service) writePeerFileErr(ctx context.Context) error {
 func (s *Service) removeQuietly(key wgtypes.Key) {
 	if err := s.wg.RemovePeer(key); err != nil {
 		s.log.Error("cannot take back a peer after a failed change", "public_key", key.String(), "err", err)
+	}
+}
+
+// restoreQuietly gives a device its peer back after a failed change.
+func (s *Service) restoreQuietly(d store.Device) {
+	key, err := wgtypes.ParseKey(d.PublicKey)
+	if err == nil {
+		err = s.wg.UpsertPeer(key, d.Address)
+	}
+	if err != nil {
+		s.log.Error("cannot restore a peer after a failed change", "public_key", d.PublicKey, "err", err)
 	}
 }
 

@@ -26,6 +26,8 @@ type Fake struct {
 	Missing bool
 	// FailNext makes the next ConfigureDevice fail.
 	FailNext bool
+	// After, when set, runs after each configuration that was applied.
+	After func()
 }
 
 // NewFake returns a fake interface with a fresh server key.
@@ -89,6 +91,14 @@ func (f *Fake) Device(name string) (*wgtypes.Device, error) {
 
 // ConfigureDevice implements Client.
 func (f *Fake) ConfigureDevice(name string, cfg wgtypes.Config) error {
+	err := f.configure(name, cfg)
+	if err == nil && f.After != nil {
+		f.After()
+	}
+	return err
+}
+
+func (f *Fake) configure(name string, cfg wgtypes.Config) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.Configs = append(f.Configs, cfg)

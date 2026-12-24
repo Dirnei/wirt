@@ -1,6 +1,6 @@
 // Package wg changes the peers of the WireGuard interface. It only ever adds, updates or
 // removes one named peer at a time and never replaces the peer list: the interface also holds
-// peers that Ansible configures (the site gateway and fixed machines), and Wirt must never
+// peers that others configured (the site gateway and fixed machines), and Wirt must never
 // drop them.
 package wg
 

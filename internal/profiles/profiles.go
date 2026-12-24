@@ -1,4 +1,4 @@
-// Package profiles reads profiles.json, the file Ansible writes for Wirt. Wirt never changes it.
+// Package profiles reads profiles.json, the file that is written for Wirt. Wirt never changes it.
 package profiles
 
 import (
@@ -73,7 +73,7 @@ func (c *Config) Profile(name string) (Profile, bool) {
 	return Profile{}, false
 }
 
-// IsReserved reports whether addr belongs to the server or an Ansible peer.
+// IsReserved reports whether addr belongs to the server or is reserved.
 func (c *Config) IsReserved(addr netip.Addr) bool {
 	if addr == c.Server.Address {
 		return true

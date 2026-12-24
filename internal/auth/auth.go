@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -34,12 +35,14 @@ type Auth struct {
 	now      func() time.Time
 	// dummy is compared against when the name is unknown, so both cases take as long.
 	dummy []byte
+	// checks limits how many passwords are compared at once, because bcrypt is slow on purpose.
+	checks chan struct{}
 }
 
 // New returns the login service.
 func New(st *store.Store) *Auth {
 	dummy, _ := bcrypt.GenerateFromPassword([]byte("not a password"), bcrypt.DefaultCost)
-	return &Auth{st: st, throttle: NewThrottle(5, time.Minute, 5*time.Minute), now: time.Now, dummy: dummy}
+	return &Auth{st: st, throttle: NewThrottle(5, time.Minute, 5*time.Minute), now: time.Now, dummy: dummy, checks: make(chan struct{}, 4)}
 }
 
 // Bootstrap creates the first admin when there is none. It needs a password then.
@@ -77,7 +80,8 @@ type Session struct {
 // Login checks the password and starts a session. client identifies the caller for the
 // throttle (its address).
 func (a *Auth) Login(ctx context.Context, client, name, password string) (Session, error) {
-	if !a.throttle.Allow(client) {
+	client = clientKey(client)
+	if !a.throttle.Try(client) {
 		return Session{}, ErrThrottled
 	}
 	var admin store.Admin
@@ -87,15 +91,19 @@ func (a *Auth) Login(ctx context.Context, client, name, password string) (Sessio
 		return err
 	})
 	if errors.Is(err, store.ErrNotFound) {
-		bcrypt.CompareHashAndPassword(a.dummy, []byte(password))
-		a.throttle.Fail(client)
+		if _, err := a.compare(ctx, a.dummy, password); err != nil {
+			return Session{}, err
+		}
 		return Session{}, ErrBadLogin
 	}
 	if err != nil {
 		return Session{}, err
 	}
-	if bcrypt.CompareHashAndPassword([]byte(admin.PasswordHash), []byte(password)) != nil {
-		a.throttle.Fail(client)
+	ok, err := a.compare(ctx, []byte(admin.PasswordHash), password)
+	if err != nil {
+		return Session{}, err
+	}
+	if !ok {
 		return Session{}, ErrBadLogin
 	}
 	a.throttle.Reset(client)
@@ -108,6 +116,32 @@ func (a *Auth) Login(ctx context.Context, client, name, password string) (Sessio
 		return tx.CreateSession(store.Session{TokenHash: hashToken(token), AdminID: admin.ID, CSRFToken: csrf, ExpiresAt: s.ExpiresAt})
 	})
 	return s, err
+}
+
+// compare checks a password, waiting for its turn when many are checked at once.
+func (a *Auth) compare(ctx context.Context, hash []byte, password string) (bool, error) {
+	select {
+	case a.checks <- struct{}{}:
+		defer func() { <-a.checks }()
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+	return bcrypt.CompareHashAndPassword(hash, []byte(password)) == nil, nil
+}
+
+// clientKey is what the throttle counts by: the address, or for IPv6 its /64 network, which
+// one client usually has to itself.
+func clientKey(client string) string {
+	addr, err := netip.ParseAddr(client)
+	if err != nil {
+		return client
+	}
+	addr = addr.Unmap().WithZone("")
+	if addr.Is4() {
+		return addr.String()
+	}
+	p, _ := addr.Prefix(64)
+	return p.String()
 }
 
 // Lookup returns the session for a cookie value and moves its expiry forward.
@@ -159,8 +193,11 @@ func hashToken(t string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// Throttle counts failed logins per client in memory. After max failures within window, the
-// client is refused for lockout.
+// maxClients is how many clients the throttle remembers before it forgets old ones.
+const maxClients = 10000
+
+// Throttle counts login attempts per client in memory. After max attempts within window
+// without a success, the client is refused for lockout.
 type Throttle struct {
 	mu      sync.Mutex
 	max     int
@@ -171,7 +208,7 @@ type Throttle struct {
 }
 
 type attempts struct {
-	fails       []time.Time
+	tries       []time.Time
 	lockedUntil time.Time
 }
 
@@ -180,45 +217,47 @@ func NewThrottle(max int, window, lockout time.Duration) *Throttle {
 	return &Throttle{max: max, window: window, lockout: lockout, now: time.Now, clients: map[string]*attempts{}}
 }
 
-// Allow reports whether the client may try to log in.
-func (t *Throttle) Allow(client string) bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	a := t.clients[client]
-	return a == nil || !t.now().Before(a.lockedUntil)
-}
-
-// Fail records a failed login.
-func (t *Throttle) Fail(client string) {
+// Try reports whether the client may try to log in, and counts the attempt. It counts before
+// the password is checked, so attempts sent at the same time are all seen.
+func (t *Throttle) Try(client string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.now()
 	a := t.clients[client]
 	if a == nil {
+		if len(t.clients) >= maxClients {
+			t.forgetOld(now)
+		}
 		a = &attempts{}
 		t.clients[client] = a
 	}
-	kept := a.fails[:0]
-	for _, f := range a.fails {
-		if now.Sub(f) < t.window {
-			kept = append(kept, f)
+	if now.Before(a.lockedUntil) {
+		return false
+	}
+	kept := a.tries[:0]
+	for _, at := range a.tries {
+		if now.Sub(at) < t.window {
+			kept = append(kept, at)
 		}
 	}
-	a.fails = append(kept, now)
-	if len(a.fails) >= t.max {
+	a.tries = append(kept, now)
+	if len(a.tries) >= t.max {
 		a.lockedUntil = now.Add(t.lockout)
-		a.fails = nil
+		a.tries = nil
 	}
-	if len(t.clients) > 10000 { // keep memory bounded
-		for k, v := range t.clients {
-			if now.After(v.lockedUntil) && len(v.fails) == 0 {
-				delete(t.clients, k)
-			}
+	return true
+}
+
+// forgetOld drops the clients that are not refused and have no recent attempt.
+func (t *Throttle) forgetOld(now time.Time) {
+	for k, a := range t.clients {
+		if !now.Before(a.lockedUntil) && (len(a.tries) == 0 || now.Sub(a.tries[len(a.tries)-1]) >= t.window) {
+			delete(t.clients, k)
 		}
 	}
 }
 
-// Reset forgets a client's failures after a successful login.
+// Reset forgets a client's attempts after a successful login.
 func (t *Throttle) Reset(client string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()

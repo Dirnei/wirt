@@ -43,7 +43,18 @@ func Open(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	return open(filepath.Join(dir, FileName))
+	// It holds password hashes and sealed keys, so only the owner may read it. SQLite gives
+	// its other files the same mode.
+	path := filepath.Join(dir, FileName)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	f.Close()
+	if err := os.Chmod(path, 0o600); err != nil {
+		return nil, err
+	}
+	return open(path)
 }
 
 // OpenExisting opens the database in dir only if it exists; it never creates one.

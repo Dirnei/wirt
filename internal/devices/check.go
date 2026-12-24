@@ -33,7 +33,7 @@ func Check(cfg *profiles.Config, devices []store.Device) []Problem {
 		case !p.Range.Contains(d.Address):
 			out = append(out, Problem{d, fmt.Sprintf("address is outside the range %s of profile %s", p.Range, p.Name)})
 		case cfg.IsReserved(d.Address):
-			out = append(out, Problem{d, "address is reserved for the server or an Ansible peer"})
+			out = append(out, Problem{d, "address is reserved in the profiles file or the server's own"})
 		}
 	}
 	return out

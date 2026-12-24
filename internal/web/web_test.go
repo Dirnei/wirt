@@ -353,3 +353,31 @@ func TestHealthz(t *testing.T) {
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+func TestLargeBodyIsNotRead(t *testing.T) {
+	h := newHarness(t, "")
+	form := url.Values{"pad": {strings.Repeat("x", 1<<20)}, "name": {"admin"}, "password": {password}}
+	resp := h.post(t, client(t), "/login", form)
+	resp.Body.Close()
+	if resp.StatusCode == http.StatusSeeOther {
+		t.Error("a login form of 1 MB was read")
+	}
+}
+
+func TestSecurityHeaders(t *testing.T) {
+	h := newHarness(t, "")
+	resp, err := client(t).Get(h.srv.URL + "/login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	csp := resp.Header.Get("Content-Security-Policy")
+	for _, want := range []string{"default-src 'self'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'"} {
+		if !strings.Contains(csp, want) {
+			t.Errorf("policy lacks %s: %s", want, csp)
+		}
+	}
+	if got := resp.Header.Get("Cross-Origin-Resource-Policy"); got != "same-origin" {
+		t.Errorf("Cross-Origin-Resource-Policy: %q", got)
+	}
+}
