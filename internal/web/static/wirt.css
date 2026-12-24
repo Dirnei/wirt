@@ -176,16 +176,22 @@ tbody th { font-weight: 600; }
 .key.unused { background: #4B4F56; }
 
 /* login */
-main.login { min-height: 100vh; padding: 2rem 1.25rem; align-items: center; justify-content: center; }
+main.login { min-height: calc(100vh - 4.75rem); padding: 2rem 1.25rem; align-items: center; justify-content: center; }
 .login .panel { width: 100%; max-width: 23.75rem; padding: 2.25rem 2rem; display: flex; flex-direction: column; gap: 1.5rem; }
 .login h1 { font-size: 1.625rem; }
 .login form { display: flex; flex-direction: column; gap: 1.5rem; }
+
+/* footer: the AGPL asks to offer users the source */
+footer { max-width: 70rem; margin: 0 auto; padding: 0 2rem 1.5rem; font-size: .9375rem; }
+footer a { display: inline-flex; align-items: center; min-height: 2.75rem; color: var(--muted); }
+.login + footer { text-align: center; }
 
 @media (max-width: 40rem) {
   .bar { padding: .625rem 1.25rem; }
   .menu { order: 1; width: 100%; }
   .admin { display: none; }
   main { padding: 1.5rem 1.25rem 2.5rem; }
+  footer { padding: 0 1.25rem 1rem; }
   .connect { justify-content: center; }
   .columns > *, .columns.even > *, .columns > .connect { flex-basis: 100%; }
   th, td { padding-inline: 1rem; }

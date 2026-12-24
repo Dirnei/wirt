@@ -115,11 +115,15 @@ func TestPagesKeepToThePolicy(t *testing.T) {
 		pages[p] = h.get(t, c, p, http.StatusOK)
 	}
 	other := regexp.MustCompile(`(?:src|href|action)="(?:https?:)?//`)
+	const source = `<a href="https://github.com/dirnei/wirt">Source code</a>`
 	for name, page := range pages {
 		if strings.Contains(page, "style=") || strings.Contains(page, "<style") {
 			t.Errorf("%s has an inline style", name)
 		}
-		if m := other.FindString(page); m != "" {
+		if strings.Count(page, source) != 1 {
+			t.Errorf("%s does not link to the source", name)
+		}
+		if m := other.FindString(strings.Replace(page, source, "", 1)); m != "" {
 			t.Errorf("%s loads from another host: %s", name, m)
 		}
 		if strings.Contains(page, "ZgotmplZ") || strings.Contains(page, "<no value>") {

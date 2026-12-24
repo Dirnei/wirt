@@ -38,3 +38,7 @@ go test ./...
 ```bash
 WIRT_IMAGE=registry.example.org/wirt scripts/release.sh 0.1.0
 ```
+
+## License
+
+Copyright (C) 2026 Christian Dirnhofer, [AGPL-3.0](LICENSE)
