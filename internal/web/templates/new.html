@@ -1,0 +1,48 @@
+{{define "title"}}Add a device · Wirt{{end}}
+{{define "main"}}
+<div class="head">
+  <div>
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="/devices">Devices</a></nav>
+    <h1>Add a device</h1>
+    {{if .Users}}<p class="muted">You get its config and QR code on the next page.</p>{{end}}
+  </div>
+</div>
+{{if .Users}}
+<form method="post" action="/devices" id="new-device" class="stack">
+  {{template "csrf" .}}
+  <label class="field"><span>User</span>
+    <select name="user" id="new-user" hx-get="/devices/new" hx-trigger="change" hx-include="#new-name, #new-device [name='profile']" hx-target="#new-device" hx-select="#new-device" hx-swap="outerHTML">
+      {{range .Users}}<option value="{{.ID}}"{{if eq .ID $.In.User}} selected{{end}}>{{.Name}}</option>{{end}}
+    </select>
+  </label>
+  <label class="field"><span>Device name</span>
+    <input name="name" id="new-name" value="{{.In.Name}}" maxlength="64" autocomplete="off" required aria-describedby="new-name-hint">
+    <small id="new-name-hint" class="muted">Unique among this user's devices.</small>
+  </label>
+  <fieldset>
+    <legend>What may it reach?</legend>
+    {{range .Choices}}
+    <label class="choice{{if not .Next.IsValid}} off{{end}}">
+      <input type="radio" name="profile" value="{{.Name}}" required{{if eq .Name $.In.Profile}} checked{{end}}{{if not .Next.IsValid}} disabled{{end}}>
+      <span>
+        <strong>{{template "profile" .Name}}</strong>
+        {{with .Description}}<span>{{.}}</span>{{end}}
+        <span class="muted">Reaches {{range $i, $a := .AllowedIPs}}{{if $i}}, {{end}}{{$a}}{{end}}.
+        {{if .Next.IsValid}}Next free address: {{.Next}}{{else}}This profile is full.{{end}}</span>
+      </span>
+    </label>
+    {{end}}
+  </fieldset>
+  <div class="actions">
+    <button class="primary"{{if not .In.Profile}} disabled{{end}}>Add device</button>
+    <a class="button" href="/devices">Cancel</a>
+  </div>
+</form>
+{{else}}
+<section class="panel pad empty">
+  <h2>No users yet</h2>
+  <p class="muted">Every device belongs to a user, so start with a user.</p>
+  <a class="button primary" href="/users">Add a user</a>
+</section>
+{{end}}
+{{end}}

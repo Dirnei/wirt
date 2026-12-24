@@ -1,0 +1,11 @@
+[Interface]
+PrivateKey = cPrivateKeyPrivateKeyPrivateKeyPrivateKey0=
+Address = 10.8.0.64/32
+DNS = 192.168.10.53, 192.168.10.54
+MTU = 1280
+
+[Peer]
+PublicKey = sServerKeyServerKeyServerKeyServerKeyServ0=
+Endpoint = 203.0.113.10:51820
+AllowedIPs = 192.168.10.0/24
+PersistentKeepalive = 25

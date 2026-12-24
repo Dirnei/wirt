@@ -1,0 +1,45 @@
+{{define "title"}}Devices · Wirt{{end}}
+{{define "main"}}
+<div class="head">
+  <div>
+    <h1>Devices</h1>
+    {{if and .Devices (not .StatusError)}}<p class="muted">{{.Connected}} of {{len .Devices}} connected</p>{{end}}
+  </div>
+  {{if .HasUsers}}<a class="button primary" href="/devices/new">Add device</a>{{end}}
+</div>
+{{template "statusError" .}}
+{{with .Changed}}
+<ul class="notice">
+  {{range .}}<li><span><strong>{{.Name}}</strong> of {{.UserName}} cannot connect until it gets its new config.</span> <a href="/devices/{{.ID}}">Show new config<span class="sr"> of {{.Name}}</span></a></li>{{end}}
+</ul>
+{{end}}
+{{if .Devices}}
+<div class="panel scroll">
+<table class="wide">
+  <thead><tr><th scope="col">Device</th><th scope="col">User</th><th scope="col">Profile</th><th scope="col">Address</th><th scope="col">Status</th></tr></thead>
+  <tbody>
+  {{range .Devices}}
+    <tr>
+      <th scope="row"><a href="/devices/{{.ID}}">{{.Name}}</a>{{if .ConfigChanged}} <span class="badge">Needs new config</span>{{end}}</th>
+      <td><a class="quiet" href="/users/{{.UserID}}">{{.UserName}}</a></td>
+      <td>{{template "profile" .Profile}}</td>
+      <td>{{.Address}}</td>
+      <td>{{template "status" .}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{else if .HasUsers}}
+<section class="panel pad empty">
+  <h2>No devices yet</h2>
+  <p class="muted">Add the first one to get its config and QR code.</p>
+</section>
+{{else}}
+<section class="panel pad empty">
+  <h2>No devices yet</h2>
+  <p class="muted">Every device belongs to a user, so start with a user.</p>
+  <a class="button primary" href="/users">Add a user</a>
+</section>
+{{end}}
+{{end}}

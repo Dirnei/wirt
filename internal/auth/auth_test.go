@@ -1,0 +1,95 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/dirnei/wirt/internal/store"
+)
+
+var ctx = context.Background()
+
+func newAuth(t *testing.T) *Auth {
+	t.Helper()
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return New(st)
+}
+
+func TestBootstrap(t *testing.T) {
+	a := newAuth(t)
+	if _, err := a.Bootstrap(ctx, "admin", ""); err == nil {
+		t.Fatal("first start without password accepted")
+	}
+	created, err := a.Bootstrap(ctx, "admin", "first-password-123")
+	if err != nil || !created {
+		t.Fatalf("bootstrap: %v %v", created, err)
+	}
+	created, err = a.Bootstrap(ctx, "admin", "another-password-456")
+	if err != nil || created {
+		t.Fatalf("second bootstrap: %v %v", created, err)
+	}
+	if _, err := a.Login(ctx, "c", "admin", "another-password-456"); !errors.Is(err, ErrBadLogin) {
+		t.Error("password changed by a later start")
+	}
+	if _, err := a.Login(ctx, "c", "admin", "first-password-123"); err != nil {
+		t.Errorf("login: %v", err)
+	}
+}
+
+func TestLoginLookupLogout(t *testing.T) {
+	a := newAuth(t)
+	a.Bootstrap(ctx, "admin", "first-password-123")
+	_, errName := a.Login(ctx, "c", "nobody", "x")
+	_, errPass := a.Login(ctx, "c", "admin", "x")
+	if !errors.Is(errName, ErrBadLogin) || !errors.Is(errPass, ErrBadLogin) || errName.Error() != errPass.Error() {
+		t.Fatalf("unknown name and wrong password must look the same: %v / %v", errName, errPass)
+	}
+	s, err := a.Login(ctx, "c", "admin", "first-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := a.Lookup(ctx, s.Token)
+	if err != nil || got.Admin != "admin" || got.CSRFToken != s.CSRFToken {
+		t.Fatalf("lookup: %+v %v", got, err)
+	}
+	if err := a.Logout(ctx, s.Token); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Lookup(ctx, s.Token); err == nil {
+		t.Error("session valid after logout")
+	}
+}
+
+func TestSessionExpires(t *testing.T) {
+	a := newAuth(t)
+	a.Bootstrap(ctx, "admin", "first-password-123")
+	s, _ := a.Login(ctx, "c", "admin", "first-password-123")
+	a.now = func() time.Time { return time.Now().Add(SessionTTL + time.Minute) }
+	if _, err := a.Lookup(ctx, s.Token); err == nil {
+		t.Error("expired session accepted")
+	}
+}
+
+func TestThrottle(t *testing.T) {
+	a := newAuth(t)
+	a.Bootstrap(ctx, "admin", "first-password-123")
+	for i := 0; i < 5; i++ {
+		a.Login(ctx, "1.2.3.4", "admin", "wrong")
+	}
+	if _, err := a.Login(ctx, "1.2.3.4", "admin", "first-password-123"); !errors.Is(err, ErrThrottled) {
+		t.Fatalf("sixth attempt: want ErrThrottled, got %v", err)
+	}
+	if _, err := a.Login(ctx, "5.6.7.8", "admin", "first-password-123"); err != nil {
+		t.Errorf("other client throttled: %v", err)
+	}
+	a.throttle.now = func() time.Time { return time.Now().Add(6 * time.Minute) }
+	if _, err := a.Login(ctx, "1.2.3.4", "admin", "first-password-123"); err != nil {
+		t.Errorf("after lockout: %v", err)
+	}
+}

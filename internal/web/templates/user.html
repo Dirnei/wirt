@@ -1,0 +1,62 @@
+{{define "title"}}{{.User.Name}} · Wirt{{end}}
+{{define "main"}}
+<div class="head">
+  <div>
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="/users">Users</a></nav>
+    <h1>{{.User.Name}}</h1>
+    <p class="muted">{{len .Devices}} {{if eq (len .Devices) 1}}device{{else}}devices{{end}}{{if not .StatusError}}, {{.Connected}} connected{{end}}</p>
+  </div>
+  <a class="button primary" href="/devices/new?user={{.User.ID}}">Add device</a>
+</div>
+{{template "statusError" .}}
+{{if .Devices}}
+<div class="panel scroll">
+<table class="wide">
+  <thead><tr><th scope="col">Device</th><th scope="col">Profile</th><th scope="col">Address</th><th scope="col">Status</th></tr></thead>
+  <tbody>
+  {{range .Devices}}
+    <tr>
+      <th scope="row"><a href="/devices/{{.ID}}">{{.Name}}</a>{{if .ConfigChanged}} <span class="badge">Needs new config</span>{{end}}</th>
+      <td>{{template "profile" .Profile}}</td>
+      <td>{{.Address}}</td>
+      <td>{{template "status" .}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{else}}
+<section class="panel pad empty">
+  <h2>No devices yet</h2>
+  <p class="muted">Add the first one to get its config and QR code.</p>
+</section>
+{{end}}
+
+<section class="group">
+  <h2>Allowed profiles</h2>
+  <form method="post" action="/users/{{.User.ID}}/profiles" class="panel pad checks">
+    {{template "csrf" .}}
+    <p class="muted">With none ticked, {{.User.Name}} may use any profile.</p>
+    {{range .Profiles}}
+    <label><input type="checkbox" name="profile" value="{{.Name}}"{{if has $.User.Profiles .Name}} checked{{end}}>{{template "profile" .Name}}<span class="muted">{{.Description}}</span></label>
+    {{end}}
+    <button>Save allowed profiles</button>
+  </form>
+</section>
+
+<section class="group">
+  <h2>Manage</h2>
+  <div class="panel rows">
+    <form method="post" action="/users/{{.User.ID}}/rename">
+      {{template "csrf" .}}
+      <div><h3>Name</h3><p class="muted">Must be unique. Connections stay.</p></div>
+      <div class="actions"><input name="name" value="{{.User.Name}}" maxlength="64" autocomplete="off" required aria-label="User name"><button>Rename</button></div>
+    </form>
+    <form method="post" action="/users/{{.User.ID}}/delete" hx-confirm="Delete {{.User.Name}}?">
+      {{template "csrf" .}}
+      <div><h3>Delete user</h3><p class="muted">{{if .Devices}}Remove the devices first: {{range $i, $d := .Devices}}{{if $i}}, {{end}}{{$d.Name}}{{end}}.{{else}}Removes the user for good.{{end}}</p></div>
+      <div class="actions"><button class="danger"{{if .Devices}} disabled{{end}}>Delete user</button></div>
+    </form>
+  </div>
+</section>
+{{end}}

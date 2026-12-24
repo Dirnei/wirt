@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="htmx-config" content='{"includeIndicatorStyles":false,"responseHandling":[{"code":"204","swap":false},{"code":"...","swap":true}]}'>
+<title>{{block "title" .}}Wirt{{end}}</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/wirt.css">
+<script src="/static/htmx.min.js" defer></script>
+</head>
+<body hx-boost="true"{{with .Session}} hx-headers='{"X-CSRF-Token": "{{.CSRFToken}}"}'{{end}}>
+{{with .Session}}
+<header>
+  <div class="bar">
+    <a class="brand" href="/devices">{{template "logo"}}<span>Wirt</span></a>
+    <nav class="menu" aria-label="Main">
+      <a href="/devices"{{if eq $.Page "devices" "device" "new"}} aria-current="page"{{end}}>Devices</a>
+      <a href="/users"{{if eq $.Page "users" "user"}} aria-current="page"{{end}}>Users</a>
+      <a href="/profiles"{{if eq $.Page "profiles"}} aria-current="page"{{end}}>Profiles</a>
+    </nav>
+    <form method="post" action="/logout" class="account">
+      {{template "csrf" $}}
+      <span class="admin">{{.Admin}}</span>
+      <button class="link">Log out</button>
+    </form>
+  </div>
+</header>
+{{end}}
+<main{{if eq .Page "login"}} class="login"{{end}}>
+{{if ne .Page "login"}}{{with .Error}}<p class="error" role="alert">{{.}}</p>{{end}}{{end}}
+{{block "main" .}}{{end}}
+</main>
+</body>
+</html>

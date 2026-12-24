@@ -1,0 +1,38 @@
+{{define "title"}}Profiles · Wirt{{end}}
+{{define "main"}}
+<div class="head">
+  <div>
+    <h1>Profiles</h1>
+    <p class="muted">These come from <code>profiles.json</code>, so they are read-only here.</p>
+  </div>
+</div>
+{{if .Cells}}
+<section class="panel pad group">
+  <div><h2>Tunnel addresses</h2><p class="muted">Every address in {{.Space.Network}}, {{.MapColumns}} per row.</p></div>
+  <svg class="map" role="img" aria-label="Map of the tunnel addresses.{{range .Space.Profiles}} {{.Name}}: {{.Used}} of {{.Assignable}} in use.{{end}}" viewBox="0 0 {{.MapWidth}} {{.MapHeight}}">
+    {{range .Cells}}<rect class="{{.Class}}" x="{{.X}}" y="{{.Y}}" width="13" height="18" rx="2.5"/>{{end}}
+  </svg>
+  <ul class="legend">
+    {{range .Space.Profiles}}<li><span class="key device {{profileClass .Name}}" aria-hidden="true"></span>{{.Name}} device</li>
+    <li><span class="key free {{profileClass .Name}}" aria-hidden="true"></span>{{.Name}}, free</li>{{end}}
+    <li><span class="key reserved" aria-hidden="true"></span>server and Ansible peers</li>
+    <li><span class="key unused" aria-hidden="true"></span>not assigned to devices</li>
+  </ul>
+</section>
+{{end}}
+<div class="columns even">
+{{range .Space.Profiles}}
+  <section class="panel pad details">
+    <h2>{{template "profile" .Name}}</h2>
+    {{with .Description}}<p class="muted">{{.}}</p>{{end}}
+    <dl>
+      <div><dt>Addresses in use</dt><dd>{{.Used}} of {{.Assignable}}</dd></div>
+      <div><dt>Range</dt><dd>{{.Range}}</dd></div>
+      <div><dt>Reaches</dt><dd>{{range $i, $a := .AllowedIPs}}{{if $i}}<br>{{end}}{{$a}}{{end}}</dd></div>
+      {{if .DNS}}<div><dt>DNS</dt><dd>{{range $i, $a := .DNS}}{{if $i}}<br>{{end}}{{$a}}{{end}}</dd></div>{{end}}
+      {{if .MTU}}<div><dt>MTU</dt><dd>{{.MTU}}</dd></div>{{end}}
+    </dl>
+  </section>
+{{end}}
+</div>
+{{end}}

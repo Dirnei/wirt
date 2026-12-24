@@ -1,0 +1,9 @@
+{{define "logo"}}<svg class="logo" width="34" height="34" viewBox="0 0 48 48" aria-hidden="true"><path d="M44.50 24.00Q49.11 28.43 43.26 31.01Q46.08 36.75 39.70 37.18Q40.39 43.53 34.25 41.75Q32.72 47.96 27.56 44.19Q24.00 49.50 20.44 44.19Q15.28 47.96 13.75 41.75Q7.61 43.53 8.30 37.18Q1.92 36.75 4.74 31.01Q-1.11 28.43 3.50 24.00Q-1.11 19.57 4.74 16.99Q1.92 11.25 8.30 10.82Q7.61 4.47 13.75 6.25Q15.28 0.04 20.44 3.81Q24.00 -1.50 27.56 3.81Q32.72 0.04 34.25 6.25Q40.39 4.47 39.70 10.82Q46.08 11.25 43.26 16.99Q49.11 19.57 44.50 24.00z" fill="#D04A6C"/><path d="M13.2 17l5.4 15.6 5.4-11.4 5.4 11.4 5.4-15.6" fill="none" stroke="#FFFFFF" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/></svg>{{end}}
+
+{{define "status"}}<span class="status{{if .Connected}} on{{end}}"><span class="dot" aria-hidden="true"></span>{{.StatusText}}</span>{{end}}
+
+{{define "profile"}}<span class="profile"><span class="swatch {{profileClass .}}" aria-hidden="true"></span>{{.}}</span>{{end}}
+
+{{define "statusError"}}{{with .StatusError}}<p class="error" role="alert">Cannot read the WireGuard interface, so the connection status is unknown: {{.}}</p>{{end}}{{end}}
+
+{{define "csrf"}}<input type="hidden" name="csrf" value="{{.Session.CSRFToken}}">{{end}}

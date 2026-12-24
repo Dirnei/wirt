@@ -1,0 +1,62 @@
+{{define "title"}}{{.Device.Name}} · Wirt{{end}}
+{{define "main"}}
+<div class="head">
+  <div>
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="/users">Users</a> <span aria-hidden="true">/</span> <a href="/users/{{.User.ID}}">{{.User.Name}}</a></nav>
+    <h1>{{.Device.Name}}</h1>
+    <p>{{template "status" .Device}}</p>
+  </div>
+</div>
+{{template "statusError" .}}
+{{if .Device.ConfigChanged}}<p class="notice"><span><strong>This device needs its new config.</strong> Scan the code again or download the file.</span></p>{{end}}
+
+<div class="columns">
+  <section class="panel pad connect">
+    <img class="qr" src="/devices/{{.Device.ID}}/qr.png" alt="QR code of the WireGuard config" width="256" height="256">
+    <div>
+      <h2>Connect this device</h2>
+      <p>On a phone, open the WireGuard app, add a tunnel and scan the code.</p>
+      <p>On a computer, download the config and import it.</p>
+      <a class="button primary" href="/devices/{{.Device.ID}}/config" hx-boost="false">Download config</a>
+    </div>
+  </section>
+  <section class="panel pad details">
+    <h2>Details</h2>
+    <dl>
+      <div><dt>Profile</dt><dd>{{template "profile" .Device.Profile}}</dd></div>
+      <div><dt>Address</dt><dd>{{.Device.Address}}</dd></div>
+      <div><dt>Received</dt><dd>{{if .Device.Known}}{{bytes .Device.Peer.RxBytes}}{{else}}unknown{{end}}</dd></div>
+      <div><dt>Sent</dt><dd>{{if .Device.Known}}{{bytes .Device.Peer.TxBytes}}{{else}}unknown{{end}}</dd></div>
+      <div class="long"><dt>Public key</dt><dd>{{.Device.PublicKey}}</dd></div>
+    </dl>
+  </section>
+</div>
+
+<section class="group">
+  <h2>Manage</h2>
+  <div class="panel rows">
+    <form method="post" action="/devices/{{.Device.ID}}/rename">
+      {{template "csrf" .}}
+      <div><h3>Name</h3><p class="muted">Also names the downloaded file. The connection stays.</p></div>
+      <div class="actions"><input name="name" value="{{.Device.Name}}" maxlength="64" autocomplete="off" required aria-label="Device name"><button>Rename</button></div>
+    </form>
+    <form method="post" action="/devices/{{.Device.ID}}/move">
+      {{template "csrf" .}}
+      <div><h3>Profile</h3><p class="muted">Moving gives the device a new address. It needs its new config before it can connect again.</p></div>
+      <div class="actions"><select name="profile" aria-label="Profile">
+        {{range .Allowed}}<option value="{{.Name}}"{{if eq .Name $.Device.Profile}} selected{{end}}>{{.Name}}</option>{{end}}
+      </select><button>Move</button></div>
+    </form>
+    <form method="post" action="/devices/{{.Device.ID}}/renew" hx-confirm="Create new keys for {{.Device.Name}}? The old config stops working at once.">
+      {{template "csrf" .}}
+      <div><h3>Keys</h3><p class="muted">For a lost or shared config. The old config stops working at once.</p></div>
+      <div class="actions"><button>Create new keys</button></div>
+    </form>
+    <form method="post" action="/devices/{{.Device.ID}}/delete" hx-confirm="Remove {{.Device.Name}}? It can no longer connect.">
+      {{template "csrf" .}}
+      <div><h3>Remove device</h3><p class="muted">It can no longer connect, and its address becomes free.</p></div>
+      <div class="actions"><button class="danger">Remove device</button></div>
+    </form>
+  </div>
+</section>
+{{end}}

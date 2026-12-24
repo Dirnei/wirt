@@ -1,0 +1,37 @@
+{{define "title"}}Users · Wirt{{end}}
+{{define "main"}}
+<div class="head">
+  <div>
+    <h1>Users</h1>
+    <p class="muted">People whose devices use the tunnel. They do not log in here.</p>
+  </div>
+  <form method="post" action="/users" class="add">
+    {{template "csrf" .}}
+    <label class="field"><span>New user's name</span><input name="name" maxlength="64" autocomplete="off" required></label>
+    <button class="primary">Add user</button>
+  </form>
+</div>
+{{template "statusError" .}}
+{{if .Users}}
+<div class="panel scroll">
+<table>
+  <thead><tr><th scope="col">Name</th><th scope="col">Devices</th><th scope="col">Connected now</th><th scope="col">Allowed profiles</th></tr></thead>
+  <tbody>
+  {{range .Users}}
+    <tr>
+      <th scope="row"><a href="/users/{{.ID}}">{{.Name}}</a></th>
+      <td>{{.Devices}}</td>
+      <td>{{if $.StatusError}}unknown{{else}}{{.Connected}}{{end}}</td>
+      <td>{{if .Profiles}}<span class="list">{{range .Profiles}}{{template "profile" .}} {{end}}</span>{{else}}Any profile{{end}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{else}}
+<section class="panel pad empty">
+  <h2>No users yet</h2>
+  <p class="muted">Add a user above, then add their devices.</p>
+</section>
+{{end}}
+{{end}}
