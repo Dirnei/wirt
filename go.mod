@@ -1,6 +1,6 @@
 module github.com/dirnei/wirt
 
-go 1.27.1
+go 1.27.5
 
 require (
 	github.com/makiuchi-d/gozxing v0.1.1
